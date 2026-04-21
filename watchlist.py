@@ -179,7 +179,7 @@ def format_answer(state: State, page: int, total_pages: int) -> discord.Embed:
     embed = discord.Embed(title=title, color=discord.Color.blue())
     for ticker, answer in zip(state["tickers"], state["answer"]):
         formatted = "\n\n".join(
-            f"• {c} ({link})"
+            f"• {c} ({link})" if link else f"• {c}"
             for c, link in zip(answer.key_articles, answer.article_links)
         )
         embed.add_field(
@@ -218,9 +218,12 @@ async def format_watchlist(name: str, tickers: list[str]) -> discord.Embed:
             continue
         change_pct = ((data["price"] - data["prev_close"]) / data["prev_close"]) * 100
         arrow = "▲" if change_pct >= 0 else "▼"
+        market_cap = f"${data['market_cap']:,}" if data["market_cap"] is not None else "N/A"
+        week_high = f"${data['week_52_high']:.2f}" if data["week_52_high"] is not None else "N/A"
+        week_low = f"${data['week_52_low']:.2f}" if data["week_52_low"] is not None else "N/A"
         embed.add_field(
             name=ticker.upper(),
-            value=f"Price: ${data['price']:.2f}\nChange: {arrow} {change_pct:.2f}%\nMarket Cap: ${data['market_cap']:,}\n52 Week High: ${data['week_52_high']:.2f}\n52 Week Low: ${data['week_52_low']:.2f}\n",
+            value=f"Price: ${data['price']:.2f}\nChange: {arrow} {change_pct:.2f}%\nMarket Cap: {market_cap}\n52 Week High: {week_high}\n52 Week Low: {week_low}\n",
             inline=False,
         )
 

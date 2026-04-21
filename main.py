@@ -50,9 +50,11 @@ YOUR_SERVER_ID = int(os.environ["YOUR_SERVER_ID"])
 async def on_ready():
     await init_db()
     guild = discord.Object(id=YOUR_SERVER_ID)
-    bot.tree.copy_global_to(guild=guild)
     bot.tree.clear_commands(guild=None)
     await bot.tree.sync()
+    bot.tree.add_command(watchlist_group, guild=guild)
+    bot.tree.add_command(analyze, guild=guild)
+    bot.tree.add_command(ask, guild=guild)
     await bot.tree.sync(guild=guild)
     print(f"Logged in as {bot.user}")
 

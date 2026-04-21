@@ -7,9 +7,8 @@ from pydantic import BaseModel, Field
 
 
 class Article(BaseModel):
-    title: str = Field(description="Article headline")
+    title: str = Field(description="Article headline, copied exactly as provided in the input data")
     summary: str = Field(description="1-2 sentence summary of the article")
-    link: str = Field(description="URL to the article, copied exactly as provided in the input data")
 
 
 class StockAnalysis(BaseModel):
@@ -38,6 +37,7 @@ class State(TypedDict):
     ticker: str
     market_data: dict
     news: str
+    raw_articles: list
     context: str
     answer: StockAnalysis
 
@@ -58,14 +58,13 @@ async def analyze_ticker_workflow(ticker: str):
     graph = graph_builder.compile()
     initial_state: State = {
         "ticker": ticker,
+        "raw_articles": [],
         "context": "",
         "answer": "",
     }
 
     final_state = await graph.ainvoke(initial_state)
-    answer = final_state["answer"]
-
-    return format_summary(answer, ticker)
+    return format_summary(final_state["answer"], ticker, final_state["raw_articles"])
 
 
 async def fetch_market_data(state: State) -> State:
@@ -79,14 +78,13 @@ async def fetch_market_data(state: State) -> State:
 
 async def fetch_news(state: State) -> State:
     ticker = state["ticker"]
-    articles = yf.Ticker(ticker).news
+    articles = yf.Ticker(ticker).news[:10]
     news = "\n\n".join(
         f"Title: {a.get('content', {}).get('title', 'N/A')}\n"
-        f"Summary: {a.get('content', {}).get('summary', 'N/A')}\n"
-        f"URL: {a.get('content', {}).get('canonicalUrl', {}).get('url', 'N/A')}"
-        for a in articles[:10]
+        f"Summary: {a.get('content', {}).get('summary', 'N/A')}"
+        for a in articles
     )
-    return {"news": news}
+    return {"news": news, "raw_articles": articles}
 
 
 async def merge(state: State) -> State:
@@ -98,14 +96,18 @@ async def generate(state: State) -> State:
     model = ChatAnthropic(
         model="claude-haiku-4-5-20251001",
         max_tokens=2048,
-    ).with_structured_output(StockAnalysis)
+    ).with_structured_output(StockAnalysis, method="json_mode")
 
-    prompt = f"Analyze {state['ticker']} based on this data:\n{state['context']}"
+    prompt = (
+        f"Analyze {state['ticker']} based on this data:\n{state['context']}\n\n"
+        f"For article titles, copy them exactly as they appear in the provided news data. Do not paraphrase or rewrite titles. "
+        f"Respond with valid JSON only. All list fields must be JSON arrays, not strings."
+    )
     answer: StockAnalysis = await model.ainvoke(prompt)
     return {"answer": answer}
 
 
-def format_summary(answer: StockAnalysis, ticker: str) -> discord.Embed:
+def format_summary(answer: StockAnalysis, ticker: str, raw_articles: list) -> discord.Embed:
     embed = discord.Embed(
         title=f"Analysis: {ticker.upper()}", color=discord.Color.blue()
     )
@@ -127,13 +129,34 @@ def format_summary(answer: StockAnalysis, ticker: str) -> discord.Embed:
         value="\n".join(f"• {c}" for c in answer.key_changes) + "\n\u200b",
         inline=False,
     )
+    url_lookup = {
+        a.get("content", {}).get("title", ""): a.get("content", {}).get("canonicalUrl", {}).get("url", "")
+        for a in raw_articles
+    }
+
+    def find_url(title: str) -> str:
+        if title in url_lookup:
+            return url_lookup[title]
+        title_lower = title.lower()
+        for raw_title, url in url_lookup.items():
+            raw_lower = raw_title.lower()
+            if title_lower[:40] in raw_lower or raw_lower[:40] in title_lower:
+                return url
+            # match on significant words (4+ chars)
+            words = [w for w in title_lower.split() if len(w) >= 4]
+            if words and sum(1 for w in words if w in raw_lower) >= len(words) * 0.6:
+                return url
+        return ""
+
     embed.add_field(name="📈 Positive Articles", value="", inline=False)
     for a in answer.positive_articles:
-        embed.add_field(name=a.title, value=f"{a.summary}\n<{a.link}>", inline=False)
+        link = find_url(a.title)
+        embed.add_field(name=a.title, value=f"{a.summary}\n<{link}>" if link else a.summary, inline=False)
     embed.add_field(name="\u200b", value="", inline=False)
     embed.add_field(name="📉 Negative Articles", value="", inline=False)
     for a in answer.negative_articles:
-        embed.add_field(name=a.title, value=f"{a.summary}\n<{a.link}>", inline=False)
+        link = find_url(a.title)
+        embed.add_field(name=a.title, value=f"{a.summary}\n<{link}>" if link else a.summary, inline=False)
     embed.add_field(name="\u200b", value="", inline=False)
     embed.add_field(name="Summary", value=answer.summary, inline=False)
 
